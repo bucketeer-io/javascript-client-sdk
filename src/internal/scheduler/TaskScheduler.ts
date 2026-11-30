@@ -10,17 +10,29 @@ const RECONNECT_STREAMING_DEBOUNCE_MILLIS = 200
 
 export class TaskScheduler {
   private schedulers: ScheduledTask[]
+  // The stream (StreamingTask) or the poller (EvaluationTask).
+  private evaluationTask: ScheduledTask
   private reconnectStreamingTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private component: Component) {
-    const mainTask = this.component.config().enableStreaming
+    this.evaluationTask = this.component.config().enableStreaming
       ? new StreamingTask(this.component)
       : new EvaluationTask(this.component)
-    this.schedulers = [mainTask, new EventTask(this.component)]
+    this.schedulers = [this.evaluationTask, new EventTask(this.component)]
   }
 
+  // Starts every task except the evaluation task, which waits for the first
+  // fetch: see enableEvaluationTask().
   start() {
-    this.schedulers.forEach((scheduler) => scheduler.start())
+    this.schedulers
+      .filter((scheduler) => scheduler !== this.evaluationTask)
+      .forEach((scheduler) => scheduler.start())
+  }
+
+  // Called once the first fetch has ended, success or failure, so the stream
+  // or the first poll never runs at the same time as that fetch.
+  enableEvaluationTask() {
+    this.evaluationTask.start()
   }
 
   stop() {
