@@ -308,6 +308,10 @@ export class StreamingTask implements ScheduledTask {
     // reaching deleteAllAndInsert()/update() with garbage.
     if (!isGetEvaluationsResponseShape(parsed)) return
     const response = parsed
+    // The connection that sent this put or patch. If it gives up during the
+    // save, a new fallback may already report a newer result, so this data
+    // reports nothing (like a poll that ends after polling was stopped).
+    const owner = this.connection
     // Valid evaluations arrived, so the stream works. This is the only signal
     // that clears StreamConnection's give-up window: other bytes, such as a
     // server error event, only keep the connection alive. Runs before the
@@ -334,8 +338,9 @@ export class StreamingTask implements ScheduledTask {
     await this.component
       .evaluationInteractor()
       .applyEvaluationsResponse(response, () => this.running)
-    // Like polling: a stop() or destroy during the save sends no SYNCED.
-    if (!this.running) return
+    // Like polling: a stop(), a destroy, or a give-up of the connection that
+    // sent this put or patch (during the save) sends no SYNCED.
+    if (!this.running || this.connection !== owner) return
     this.syncReporter.reportSuccess()
   }
 

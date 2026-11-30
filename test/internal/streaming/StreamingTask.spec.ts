@@ -1471,6 +1471,77 @@ suite('internal/streaming/StreamingTask', () => {
       expect(tracker.getStatus().state).toBe('SYNCED')
     })
 
+    // The issue: the save of a put is async. If the connection that sent the
+    // put gives up during the save, a new fallback starts, and its poll can
+    // fail (FAILING) before the save ends. The end of the save must not set
+    // SYNCED over that newer failure: the put belongs to a connection that
+    // is gone, like a poll that ends after its poller was stopped.
+    //
+    // How this test makes it happen: the same setup as the test above, but
+    // the reconnect during the save is answered 401, so the connection gives
+    // up at once. With pollingInterval 60 s the new fallback's first poll
+    // fails and sets FAILING at once.
+    test('an older stream save cannot overwrite a newer fallback failure with SYNCED, because a put whose connection gives up during the save sends no SYNCED', async () => {
+      // The real poller, not the spies from beforeEach.
+      evaluationTaskStart.mockRestore()
+      evaluationTaskStop.mockRestore()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const component = buildComponent({ pollingInterval: 60_000 })
+      await startTask(component)
+      const tracker = component.evaluationSyncStatusTracker()
+      // Every poll fails at once.
+      const getEvaluations = vi
+        .spyOn(component.dataModule.apiClient(), 'getEvaluations')
+        .mockResolvedValue({
+          type: 'failure',
+          featureTag: 'feature_tag_value',
+          error: pollError,
+        })
+
+      // 1. The stream gives up (500 for 121 s), the fallback starts, and its
+      //    first poll fails: FAILING.
+      failUntilGiveUp({ status: 500 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(tracker.getStatus().state).toBe('FAILING')
+
+      // 2. The stream recovery (5 min later) opens a new stream.
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      const pollsBeforePut = getEvaluations.mock.calls.length
+
+      // 3. The new stream delivers a put, and its save stays open.
+      let finishSave: () => void = () => {}
+      vi.spyOn(
+        component.evaluationInteractor(),
+        'applyEvaluationsResponse',
+      ).mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finishSave = resolve
+          }),
+      )
+      latest().onopen?.({})
+      latest().emit('put', { data: putData })
+
+      // 4. During the save, the server ends the stream (an error event, then
+      //    it closes). 1 s later the reconnect is answered 401: the connection
+      //    gives up, and a new fallback polls at once and fails. Only 0 ms
+      //    more pass: 60 s would run the new fallback's second poll.
+      latest().emit('error', { data: serverErrorData('evaluation failed') })
+      latest().onerror?.({})
+      await vi.advanceTimersByTimeAsync(1_000)
+      latest().onerror?.({ status: 401 })
+      await vi.advanceTimersByTimeAsync(0)
+      // Setup check: the new fallback really polled during the save.
+      expect(getEvaluations.mock.calls.length).toBe(pollsBeforePut + 1)
+
+      // 5. The save ends. The connection that sent the put is gone, so no
+      //    SYNCED: the newer failure stays.
+      finishSave()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(tracker.getStatus().state).toBe('FAILING')
+    })
+
     test('a server error event right after the stream opens changes nothing and calls no listener', async () => {
       const component = await startAfterSuccessfulInit()
       const tracker = component.evaluationSyncStatusTracker()
