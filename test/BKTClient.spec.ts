@@ -225,72 +225,6 @@ suite('BKTClient', () => {
       await initializeBKTClientInternal(component, 1000)
     })
 
-    test('streaming: first connect does not throw even though StreamingTask starts before the fetchEvaluations() call (regression guard for the init-ordering bug)', async () => {
-      // StreamingTask.start() synchronously reads the evaluation cache via
-      // buildRequest() -> getCurrentEvaluationsCondition(), which throws if
-      // called before evaluationInteractor().initialize() has resolved. A
-      // StreamingTask-only unit test can't catch a regression here — the bug
-      // lives in initializeBKTClientInternal()'s ordering, external to
-      // StreamingTask itself — so this goes through the real
-      // initializeBKTClientInternal() entry point instead.
-      class FakeEventSourceForInit implements EventSourceInstance {
-        static instances: FakeEventSourceForInit[] = []
-        readyState = 0
-        onopen: ((ev: unknown) => void) | null = null
-        onmessage: ((ev: MessageEventLike) => void) | null = null
-        onerror: ((ev: EventSourceErrorLike | unknown) => void) | null = null
-        constructor(
-          public readonly url: string,
-          public readonly init?: EventSourceLikeInit,
-        ) {
-          FakeEventSourceForInit.instances.push(this)
-        }
-        addEventListener(): void {}
-        removeEventListener(): void {}
-        close(): void {}
-      }
-
-      server.use(
-        http.post<
-          Record<string, never>,
-          GetEvaluationsRequest,
-          GetEvaluationsResponse
-        >(`${config.apiEndpoint}/get_evaluations`, () => {
-          return HttpResponse.json({
-            evaluations: user1Evaluations,
-            userEvaluationsId: 'user_evaluation_id_value',
-          })
-        }),
-      )
-
-      const streamingConfig = defineBKTConfig({
-        apiKey: 'api_key_value',
-        apiEndpoint: 'https://api.bucketeer.io',
-        featureTag: 'feature_tag_value',
-        appVersion: '1.2.3',
-        enableStreaming: true,
-        eventSource: FakeEventSourceForInit as unknown as EventSourceLike,
-        fetch,
-      })
-      const streamingComponent = new DefaultComponent(
-        new TestPlatformModule(),
-        new DataModule(user1, requiredInternalConfig(streamingConfig)),
-        new InteractorModule(),
-      )
-
-      await initializeBKTClientInternal(streamingComponent, 1000)
-
-      expect(FakeEventSourceForInit.instances).toHaveLength(1)
-      const body = JSON.parse(
-        FakeEventSourceForInit.instances[0].init?.body ?? '',
-      )
-      // Fresh in-memory storage, no evaluations cached yet — proto3 zero
-      // values. The point isn't the exact values, it's that buildRequest()'s
-      // synchronous cache read succeeded instead of throwing.
-      expect(body.userEvaluationsId).toBe('')
-      expect(body.evaluatedAt).toBe('0')
-    })
-
     test('destroyBKTClient() while evaluationInteractor().initialize() is still pending never schedules tasks (regression: React 18 StrictMode mount/unmount leak)', async () => {
       let resolveInitialize: () => void = () => {}
       const initializePromise = new Promise<void>((resolve) => {
@@ -2337,6 +2271,252 @@ suite('BKTClient', () => {
 
       expect(listener).not.toHaveBeenCalled()
     })
+  })
+
+  suite('the stream or the poller starts only after the first fetch ends', () => {
+    class FakeEventSource implements EventSourceInstance {
+      static instances: FakeEventSource[] = []
+      readyState = 0
+      onopen: ((ev: unknown) => void) | null = null
+      onmessage: ((ev: MessageEventLike) => void) | null = null
+      onerror: ((ev: EventSourceErrorLike | unknown) => void) | null = null
+      constructor(
+        public readonly url: string,
+        public readonly init?: EventSourceLikeInit,
+      ) {
+        FakeEventSource.instances.push(this)
+      }
+      addEventListener(): void {}
+      removeEventListener(): void {}
+      close(): void {}
+    }
+
+    const pollingInterval = 60_000
+    // Longer than every wait below, so the first fetch never times out by
+    // accident while its reply is held.
+    const longTimeout = 300_000
+    let fetchCount = 0
+    let releaseFirstReply: () => void = () => {}
+
+    // The first get_evaluations reply waits until releaseFirstReply() and
+    // answers with firstStatus. Later requests answer 200 at once.
+    const holdFirstReply = (firstStatus = 200) => {
+      const released = new Promise<void>((resolve) => {
+        releaseFirstReply = resolve
+      })
+      server.use(
+        http.post(`${config.apiEndpoint}/get_evaluations`, async () => {
+          fetchCount++
+          if (fetchCount === 1) {
+            await released
+            if (firstStatus !== 200) {
+              return HttpResponse.json(
+                { error: { code: firstStatus, message: 'request failed' } },
+                { status: firstStatus },
+              )
+            }
+          }
+          return HttpResponse.json({
+            evaluations: user1Evaluations,
+            userEvaluationsId: 'user_evaluation_id_value',
+          })
+        }),
+        http.post(`${config.apiEndpoint}/register_events`, () =>
+          HttpResponse.json({ errors: {} }),
+        ),
+      )
+    }
+
+    const buildComponent = (override: Partial<BKTConfig> = {}) =>
+      new DefaultComponent(
+        new TestPlatformModule(),
+        new DataModule(
+          user1,
+          requiredInternalConfig(
+            defineBKTConfig(
+              Object.assign(
+                {
+                  apiKey: 'api_key_value',
+                  apiEndpoint: config.apiEndpoint,
+                  featureTag: 'feature_tag_value',
+                  appVersion: '1.2.3',
+                  enableStreaming: true,
+                  eventSource: FakeEventSource as unknown as EventSourceLike,
+                  pollingInterval,
+                  fetch,
+                },
+                override,
+              ),
+            ),
+          ),
+        ),
+        new InteractorModule(),
+      )
+
+    const pollingOnly = { enableStreaming: false }
+
+    // Lets pending requests and promise callbacks run. Under fake timers it
+    // runs only 0 ms timers, so it never moves the clock.
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) {
+        if (vi.isFakeTimers()) {
+          await vi.advanceTimersByTimeAsync(0)
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+      }
+    }
+
+    const waitForFirstRequest = async () => {
+      for (let i = 0; i < 100 && fetchCount === 0; i++) await settle()
+      expect(fetchCount).toBe(1)
+    }
+
+    beforeEach(() => {
+      FakeEventSource.instances = []
+      fetchCount = 0
+    })
+
+    afterEach(() => {
+      releaseFirstReply()
+      vi.useRealTimers()
+    })
+
+    test('streaming: the first fetch reply cannot overwrite newer data from the stream\'s first put, because the stream request carries the userEvaluationsId saved by the first fetch', async () => {
+      // The first reply is not held here: it answers at once.
+      holdFirstReply()
+      releaseFirstReply()
+      await initializeBKTClientInternal(buildComponent(), longTimeout)
+
+      const body = JSON.parse(FakeEventSource.instances[0].init?.body ?? '')
+      expect(body.userEvaluationsId).toBe('user_evaluation_id_value')
+    })
+
+    test('the stream opens only after the first fetch ends', async () => {
+      holdFirstReply()
+      const initPromise = initializeBKTClientInternal(
+        buildComponent(),
+        longTimeout,
+      )
+      await waitForFirstRequest()
+
+      expect(FakeEventSource.instances).toHaveLength(0)
+
+      releaseFirstReply()
+      await initPromise
+    })
+
+    test.each([
+      { firstStatus: 200, initEnds: 'resolves' },
+      { firstStatus: 500, initEnds: 'rejects' },
+    ])(
+      'polling: the first poll comes pollingInterval after the first fetch ends ($firstStatus, init $initEnds)',
+      async ({ firstStatus }) => {
+        vi.useFakeTimers()
+        holdFirstReply(firstStatus)
+        const initPromise = initializeBKTClientInternal(
+          buildComponent(pollingOnly),
+          longTimeout,
+        ).catch(() => {})
+        await waitForFirstRequest()
+        await vi.advanceTimersByTimeAsync(30_000)
+        releaseFirstReply()
+        await settle()
+        await initPromise
+
+        await vi.advanceTimersByTimeAsync(pollingInterval - 1_000)
+        await settle()
+        const countJustBefore = fetchCount
+        await vi.advanceTimersByTimeAsync(1_000)
+        await settle()
+
+        // No poll 1 s before pollingInterval has passed since the first fetch
+        // ended, and one poll right at it.
+        expect([countJustBefore, fetchCount]).toEqual([1, 2])
+      },
+    )
+
+    test('a destroy during the first fetch opens no stream', async () => {
+      holdFirstReply()
+      const initPromise = initializeBKTClientInternal(
+        buildComponent(),
+        longTimeout,
+      )
+      await waitForFirstRequest()
+
+      destroyBKTClient()
+      releaseFirstReply()
+      await initPromise
+      await settle()
+
+      expect(FakeEventSource.instances).toHaveLength(0)
+    })
+
+    test('a destroy and a new init during the first fetch: only the new client opens a stream', async () => {
+      holdFirstReply()
+      const firstInit = initializeBKTClientInternal(
+        buildComponent(),
+        longTimeout,
+      )
+      await waitForFirstRequest()
+
+      destroyBKTClient()
+      await initializeBKTClientInternal(buildComponent(), longTimeout)
+      releaseFirstReply()
+      await firstInit
+      await settle()
+
+      expect(FakeEventSource.instances).toHaveLength(1)
+    })
+
+    test('updateUserAttributes during the first fetch: the stream opens once, with the new attributes', async () => {
+      holdFirstReply()
+      const initPromise = initializeBKTClientInternal(
+        buildComponent(),
+        longTimeout,
+      )
+      await waitForFirstRequest()
+      const client = getBKTClient()
+      assert(client !== null)
+
+      await client.updateUserAttributes({ plan: 'premium' })
+      // Longer than the 200 ms wait before the stream reconnects.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      releaseFirstReply()
+      await initPromise
+      await settle()
+
+      expect(
+        FakeEventSource.instances.map(
+          (es) => JSON.parse(es.init?.body ?? '').user.data,
+        ),
+      ).toEqual([{ plan: 'premium' }])
+    })
+
+    // Guards: these pass on today's code too. They protect the new start
+    // after the first fetch.
+
+    test.each([
+      { firstStatus: 500, timeoutMillis: longTimeout, ends: 'a 500' },
+      { firstStatus: 200, timeoutMillis: 100, ends: 'a timeout' },
+    ])(
+      'the stream opens after a first fetch that ends with $ends',
+      async ({ firstStatus, timeoutMillis }) => {
+        holdFirstReply(firstStatus)
+        const initPromise = initializeBKTClientInternal(
+          buildComponent(),
+          timeoutMillis,
+        )
+        if (firstStatus !== 200) {
+          await waitForFirstRequest()
+          releaseFirstReply()
+        }
+        await expect(initPromise).rejects.toThrow()
+        await settle()
+
+        expect(FakeEventSource.instances).toHaveLength(1)
+      },
+    )
   })
 })
 
