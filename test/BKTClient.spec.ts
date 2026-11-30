@@ -2493,8 +2493,8 @@ suite('BKTClient', () => {
       ).toEqual([{ plan: 'premium' }])
     })
 
-    // Guards: these pass on today's code too. They protect the new start
-    // after the first fetch.
+    // These also passed before this change. They guard the start after a
+    // failed first fetch.
 
     test.each([
       { firstStatus: 500, timeoutMillis: longTimeout, ends: 'a 500' },
