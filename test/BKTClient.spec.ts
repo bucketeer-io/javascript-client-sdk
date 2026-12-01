@@ -2493,6 +2493,30 @@ suite('BKTClient', () => {
       ).toEqual([{ plan: 'premium' }])
     })
 
+    test('a first fetch that ends within 200 ms after updateUserAttributes(): the pending reconnect timer cannot close and reopen the stream, because the stream start clears the timer', async () => {
+      holdFirstReply()
+      const initPromise = initializeBKTClientInternal(
+        buildComponent(),
+        longTimeout,
+      )
+      await waitForFirstRequest()
+      const client = getBKTClient()
+      assert(client !== null)
+
+      await client.updateUserAttributes({ plan: 'premium' })
+      // The fetch ends inside the 200 ms wait before the stream reconnects.
+      releaseFirstReply()
+      await initPromise
+      // Longer than that 200 ms wait.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+
+      expect(
+        FakeEventSource.instances.map(
+          (es) => JSON.parse(es.init?.body ?? '').user.data,
+        ),
+      ).toEqual([{ plan: 'premium' }])
+    })
+
     // These also passed before this change. They guard the start after a
     // failed first fetch.
 
