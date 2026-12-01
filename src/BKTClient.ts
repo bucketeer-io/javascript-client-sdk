@@ -82,9 +82,9 @@ export class BKTClientImpl implements BKTClient {
    * errors do not reject it (EvaluationStorage logs them and keeps the cache
    * in memory); any other rejection is fatal, see
    * initializeBKTClientInternal(). This MUST resolve before
-   * scheduleAndFetch() runs. scheduleAndFetch() -> scheduleTasks() starts
-   * StreamingTask (when enableStreaming), whose start() synchronously opens
-   * the first connection and reads the evaluation cache via
+   * scheduleAndFetch() and enableEvaluationTask() run. enableEvaluationTask()
+   * starts StreamingTask (when enableStreaming), whose start() synchronously
+   * opens the first connection and reads the evaluation cache via
    * EvaluationStorage.getCurrentEvaluationsCondition() — which throws if the
    * cache isn't loaded yet, same contract as getCurrentEvaluationsId() /
    * getEvaluatedAt(). Scheduling before this resolves reintroduces a
@@ -93,14 +93,17 @@ export class BKTClientImpl implements BKTClient {
    * only arms a timer, its real first cache read is the explicit
    * fetchEvaluations() call in scheduleAndFetch(), already sequenced after
    * this.) initializeBKTClientInternal() owns that ordering — it awaits
-   * initializeCache() before calling scheduleAndFetch().
+   * initializeCache() before calling scheduleAndFetch(), and calls
+   * enableEvaluationTask() only after the first fetch ends.
    */
   async initializeCache(): Promise<void> {
     await this.component.evaluationInteractor().initialize()
   }
 
   /**
-   * Normal init phase: start the background tasks, then run the first fetch.
+   * Normal init phase: start the background tasks except the evaluation task
+   * (the stream or the poller), then run the first fetch. The evaluation task
+   * starts after the first fetch ends: see enableEvaluationTask().
    * Only call after initializeCache() has resolved (see its ordering note).
    * A first-fetch timeout rejecting here is normal and must NOT tear the
    * singleton down — that is why initializeBKTClientInternal() only clears the
@@ -109,6 +112,16 @@ export class BKTClientImpl implements BKTClient {
   scheduleAndFetch(timeoutMillis: number): Promise<void> {
     this.scheduleTasks()
     return this.fetchEvaluations(timeoutMillis)
+  }
+
+  /**
+   * Starts the stream or the poller. initializeBKTClientInternal() calls it
+   * once the first fetch has ended, success or failure, so neither runs at
+   * the same time as that fetch (same order as the iOS SDK; the Android SDK
+   * does the same for the stream).
+   */
+  enableEvaluationTask(): void {
+    this.taskScheduler?.enableEvaluationTask()
   }
 
   booleanVariation(featureId: string, defaultValue: boolean): boolean {
@@ -433,7 +446,14 @@ export const initializeBKTClientInternal = async (
   // leak an unstoppable stream and timers. Same identity check the catch block
   // above uses.
   if (getInstance() !== client) return
-  return client.scheduleAndFetch(timeoutMillis)
+  try {
+    await client.scheduleAndFetch(timeoutMillis)
+  } finally {
+    // After the first fetch, on every exit: success, failure, timeout, or a
+    // throw while the other tasks start. A destroy (or a destroy + re-init)
+    // during the fetch replaced this client: start nothing for it then.
+    if (getInstance() === client) client.enableEvaluationTask()
+  }
 }
 
 export const destroyBKTClient = (): void => {
