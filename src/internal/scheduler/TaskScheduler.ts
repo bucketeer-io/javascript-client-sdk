@@ -32,6 +32,10 @@ export class TaskScheduler {
   // Called once the first fetch has ended, success or failure, so the stream
   // or the first poll never runs at the same time as that fetch.
   enableEvaluationTask() {
+    // The stream that opens here reads the current user, so a reconnect still
+    // waiting from updateUserAttributes() would only send the same attributes.
+    clearTimeout(this.reconnectStreamingTimer)
+    this.reconnectStreamingTimer = undefined
     this.evaluationTask.start()
   }
 
