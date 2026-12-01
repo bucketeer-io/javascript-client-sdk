@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.8.0](https://github.com/bucketeer-io/javascript-client-sdk/compare/v2.7.0...v2.8.0) (2026-12-01)
+
+
+### Features
+
+* export BKTException type and exception classes ([#356](https://github.com/bucketeer-io/javascript-client-sdk/issues/356)) ([22ef1df](https://github.com/bucketeer-io/javascript-client-sdk/commit/22ef1df29b63251d08ce0bb9e5041ac417b96278))
+
+
+### Bug Fixes
+
+* catch errors from evaluation update listeners ([#361](https://github.com/bucketeer-io/javascript-client-sdk/issues/361)) ([0cc989c](https://github.com/bucketeer-io/javascript-client-sdk/commit/0cc989cdf6a547952e216b10c5a30fcaeb9edd25))
+* keep the client working when the evaluation storage fails ([#359](https://github.com/bucketeer-io/javascript-client-sdk/issues/359)) ([16e2fc6](https://github.com/bucketeer-io/javascript-client-sdk/commit/16e2fc667e7bb94ddf13ecdd5129e5ef79d87c68))
+* **streaming:** give up on streams that only send a server error event ([#362](https://github.com/bucketeer-io/javascript-client-sdk/issues/362)) ([43b392e](https://github.com/bucketeer-io/javascript-client-sdk/commit/43b392eb23385d755ff8cd8a7c553e1f0e07aaef))
+
+
+### Miscellaneous
+
+* **example:** add polling/streaming mode toggle and status panel ([#349](https://github.com/bucketeer-io/javascript-client-sdk/issues/349)) ([1df1221](https://github.com/bucketeer-io/javascript-client-sdk/commit/1df1221e3daa57d9e2ed393061595d7e4c7fa371))
+
+
+### Build System
+
+* **deps:** bump build-patch group to v7.3.7 [SECURITY] ([#353](https://github.com/bucketeer-io/javascript-client-sdk/issues/353)) ([43268af](https://github.com/bucketeer-io/javascript-client-sdk/commit/43268afd7a61b6fc72da7b5767b4be5bf2a30bcf))
+
 ## [2.7.0](https://github.com/bucketeer-io/javascript-client-sdk/compare/v2.6.1...v2.7.0) (2026-10-09)
 
 
