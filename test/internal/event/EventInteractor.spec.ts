@@ -41,7 +41,11 @@ import {
 import { RegisterEventsRequest } from '../../../src/internal/model/request/RegisterEventsRequest'
 import { RegisterEventsResponse } from '../../../src/internal/model/response/RegisterEventsResponse'
 import { SourceId } from '../../../src/internal/model/SourceId'
-import { evaluation1, evaluation2 } from '../../mocks/evaluations'
+import {
+  evaluation1,
+  evaluation2,
+  holdoutEvaluation,
+} from '../../mocks/evaluations'
 import { user1 } from '../../mocks/users'
 import {
   FakeClock,
@@ -150,6 +154,44 @@ suite('internal/event/EventInteractor', () => {
 
     expect(mockListener).toHaveBeenCalledOnce()
     expect(mockListener).toHaveBeenCalledWith(expected)
+  })
+
+  test('trackEvaluationEvent carries the HOLDOUT reason and the holdout group ID', async () => {
+    await interactor.trackEvaluationEvent(
+      'feature_tag_value',
+      user1,
+      holdoutEvaluation,
+    )
+
+    const expected: Event[] = [
+      {
+        id: idGenerator.calls[0],
+        type: EventType.EVALUATION,
+        event: {
+          '@type': RootEventType.EvaluationEvent,
+          timestamp: clock.currentTimeSecondsCalls[0],
+          sourceId: SourceId.JAVASCRIPT,
+          featureId: 'test-feature-holdout',
+          featureVersion: 3,
+          variationId: 'test-feature-holdout-variation-B',
+          userId: user1.id,
+          user: user1,
+          metadata: {
+            app_version: '1.2.3',
+            device_model: 'user_agent_value',
+          },
+          reason: {
+            type: 'HOLDOUT',
+            ruleId: '',
+            holdoutGroupId: 'holdout-group-id-1',
+          },
+          sdkVersion: SDK_VERSION,
+          tag: 'feature_tag_value',
+        },
+      },
+    ]
+
+    expect(await eventStorage.getAll()).toEqual(expected)
   })
 
   test('trackDefaultEvaluationEvent', async () => {
