@@ -15,6 +15,7 @@ export interface BKTEvaluation {
     | 'DEFAULT'
     | 'OFF_VARIATION'
     | 'PREREQUISITE'
+    | 'HOLDOUT'
     /** @deprecated Use error-specific reasons (ERROR_FLAG_NOT_FOUND, ERROR_WRONG_TYPE, etc.) instead */
     | 'CLIENT'
     // Although this interface is deprecated, we include these new error values to maintain consistency with BKTEvaluationDetails 
