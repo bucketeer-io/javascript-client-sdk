@@ -7,6 +7,7 @@
  * - DEFAULT: Evaluated using the default strategy
  * - OFF_VARIATION: Evaluated using the off variation
  * - PREREQUISITE: Evaluated using a prerequisite
+ * - HOLDOUT: The user is held out by a holdout group and got its holdout variation
  * 
  * Error reasons (evaluation failed):
  * - ERROR_FLAG_NOT_FOUND: The specified feature flag was not found
@@ -26,6 +27,7 @@ export type ReasonType =
   | 'DEFAULT'
   | 'OFF_VARIATION'
   | 'PREREQUISITE'
+  | 'HOLDOUT'
   /** @deprecated Use error-specific reasons (ERROR_FLAG_NOT_FOUND, ERROR_WRONG_TYPE, etc.) instead */
   | 'CLIENT'
   | 'ERROR_FLAG_NOT_FOUND'
@@ -39,4 +41,5 @@ export type ReasonType =
 export interface Reason {
   type: ReasonType
   ruleId?: string
+  holdoutGroupId?: string
 }

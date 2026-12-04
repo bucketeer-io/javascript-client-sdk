@@ -40,6 +40,23 @@ export const evaluation3 = {
   },
 } satisfies Evaluation
 
+// The evaluation of a held-out user, as the server sends it: the reason has the
+// type HOLDOUT and the ID of the holdout group.
+export const holdoutEvaluation = {
+  id: 'test-feature-holdout:3:user_id_1',
+  featureId: 'test-feature-holdout',
+  featureVersion: 3,
+  userId: 'user_id_1',
+  variationId: 'test-feature-holdout-variation-B',
+  variationName: 'holdout variation name',
+  variationValue: 'holdout variation value',
+  reason: {
+    type: 'HOLDOUT',
+    ruleId: '',
+    holdoutGroupId: 'holdout-group-id-1',
+  },
+} satisfies Evaluation
+
 export const user1Evaluations = {
   id: '17388826713971171773',
   evaluations: [evaluation1, evaluation2],
