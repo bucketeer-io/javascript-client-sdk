@@ -27,7 +27,11 @@ import { BKTStorage, createBKTStorage } from '../src/BKTStorage'
 import { BKTConfig, defineBKTConfig } from '../src/BKTConfig'
 import { GetEvaluationsRequest } from '../src/internal/model/request/GetEvaluationsRequest'
 import { GetEvaluationsResponse } from '../src/internal/model/response/GetEvaluationsResponse'
-import { evaluation1, user1Evaluations } from './mocks/evaluations'
+import {
+  evaluation1,
+  holdoutEvaluation,
+  user1Evaluations,
+} from './mocks/evaluations'
 import {
   setupServerAndListen,
   getDefaultComponent,
@@ -41,7 +45,12 @@ import {
   TimeoutException,
 } from '../src/BKTExceptions'
 import { Evaluation } from '../src/internal/model/Evaluation'
-import { EventType, RootEventType } from '../src/internal/model/Event'
+import {
+  EvaluationEvent,
+  EventType,
+  RootEventType,
+} from '../src/internal/model/Event'
+import { Reason } from '../src/internal/model/Reason'
 import { BKTEvaluation } from '../src/BKTEvaluation'
 import { ErrorResponse } from '../src/internal/model/response/ErrorResponse'
 import { RegisterEventsRequest } from '../src/internal/model/request/RegisterEventsRequest'
@@ -1483,6 +1492,111 @@ suite('BKTClient', () => {
       assert(client !== null)
 
       expect(client.evaluationDetails('non_existent_feature_id')).toBeNull()
+    })
+  })
+
+  suite('HOLDOUT reason', () => {
+    test('the event keeps the HOLDOUT reason and the group ID the server returns', async () => {
+      const sentRequests: RegisterEventsRequest[] = []
+      server.use(
+        http.post<
+          Record<string, never>,
+          GetEvaluationsRequest,
+          GetEvaluationsResponse
+        >(
+          `${config.apiEndpoint}/get_evaluations`,
+          () => {
+            return HttpResponse.json({
+              evaluations: {
+                ...user1Evaluations,
+                evaluations: [holdoutEvaluation],
+              },
+              userEvaluationsId: 'user_evaluation_id_value',
+            })
+          },
+          { once: true },
+        ),
+        http.post<
+          Record<string, never>,
+          RegisterEventsRequest,
+          RegisterEventsResponse
+        >(`${config.apiEndpoint}/register_events`, async ({ request }) => {
+          sentRequests.push(
+            (await request.json()) as unknown as RegisterEventsRequest,
+          )
+          return HttpResponse.json({})
+        }),
+      )
+
+      await initializeBKTClientInternal(component, 1000)
+
+      const client = getBKTClient()
+      assert(client !== null)
+
+      expect(
+        client.stringVariationDetails(holdoutEvaluation.featureId, 'default'),
+      ).toStrictEqual({
+        featureId: holdoutEvaluation.featureId,
+        featureVersion: holdoutEvaluation.featureVersion,
+        userId: holdoutEvaluation.userId,
+        variationId: holdoutEvaluation.variationId,
+        variationName: holdoutEvaluation.variationName,
+        variationValue: holdoutEvaluation.variationValue,
+        reason: 'HOLDOUT',
+      } satisfies BKTEvaluationDetails<string>)
+
+      await client.flush()
+
+      const sentEvaluationEvents = sentRequests
+        .flatMap((body) => body.events)
+        .filter((e) => e.type === EventType.EVALUATION)
+        .map((e) => e.event as EvaluationEvent)
+      expect(sentEvaluationEvents.length).toBe(1)
+      expect(sentEvaluationEvents[0].reason).toStrictEqual({
+        type: 'HOLDOUT',
+        ruleId: '',
+        holdoutGroupId: 'holdout-group-id-1',
+      } satisfies Reason)
+    })
+
+    test('evaluationDetails() returns the HOLDOUT reason the server returns', async () => {
+      server.use(
+        http.post<
+          Record<string, never>,
+          GetEvaluationsRequest,
+          GetEvaluationsResponse
+        >(
+          `${config.apiEndpoint}/get_evaluations`,
+          () => {
+            return HttpResponse.json({
+              evaluations: {
+                ...user1Evaluations,
+                evaluations: [holdoutEvaluation],
+              },
+              userEvaluationsId: 'user_evaluation_id_value',
+            })
+          },
+          { once: true },
+        ),
+      )
+
+      await initializeBKTClientInternal(component, 1000)
+
+      const client = getBKTClient()
+      assert(client !== null)
+
+      expect(
+        client.evaluationDetails(holdoutEvaluation.featureId),
+      ).toStrictEqual<BKTEvaluation>({
+        id: holdoutEvaluation.id,
+        featureId: holdoutEvaluation.featureId,
+        featureVersion: holdoutEvaluation.featureVersion,
+        userId: holdoutEvaluation.userId,
+        reason: 'HOLDOUT',
+        variationId: holdoutEvaluation.variationId,
+        variationName: holdoutEvaluation.variationName,
+        variationValue: holdoutEvaluation.variationValue,
+      })
     })
   })
 
