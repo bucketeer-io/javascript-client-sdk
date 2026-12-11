@@ -53,21 +53,34 @@ jobs:
             --access public \
             ${{ inputs.dry_run && '--dry-run' || '' }}
 
+  # Opens an auto-merge PR bumping @bucketeer/js-client-sdk in every SDK that
+  # depends on it, so they get released with the new version too.
+  dispatch-dependency-bumps:
+    needs: publish
+    # Only dispatch on real tag pushes (not dry-run workflow_dispatch).
+    if: ${{ !inputs.dry_run && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo:
+          - openfeature-js-client-sdk
+          - react-client-sdk
+          - react-native-client-sdk
+
+    steps:
       - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        if: ${{ !inputs.dry_run && startsWith(github.ref, 'refs/tags/v') }}
         id: app-token
         with:
           client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           owner: bucketeer-io
-          repositories: openfeature-js-client-sdk
+          repositories: ${{ matrix.repo }}
           permission-actions: write
-      - name: Dispatch dependency bump to openfeature-js-client-sdk
-        # Only dispatch on real tag pushes (not dry-run workflow_dispatch).
-        if: ${{ !inputs.dry_run && startsWith(github.ref, 'refs/tags/v') }}
+      - name: Dispatch dependency bump to ${{ matrix.repo }}
         uses: benc-uk/workflow-dispatch@7a027648b88c2413826b6ddd6c76114894dc5ec4 # v1.3.1
         with:
-          repo: bucketeer-io/openfeature-js-client-sdk
+          repo: bucketeer-io/${{ matrix.repo }}
           token: ${{ steps.app-token.outputs.token }}
           workflow: bump-js-client-sdk.yml
           ref: main
