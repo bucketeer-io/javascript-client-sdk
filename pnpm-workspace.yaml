@@ -2,3 +2,7 @@ packages:
   - ./
   - example
   - crypto
+
+overrides:
+  # GHSA-p4f5-76q4-ffq7 (CVE-2026-140097): keep transitive copies (vitest, @vitest/browser) on a patched release
+  vite: ^7.3.8
