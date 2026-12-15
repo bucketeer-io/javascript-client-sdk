@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.8.1](https://github.com/bucketeer-io/javascript-client-sdk/compare/v2.8.0...v2.8.1) (2026-12-15)
+
+
+### Build System
+
+* **deps:** bump vite to 7.3.8 [SECURITY] ([#369](https://github.com/bucketeer-io/javascript-client-sdk/issues/369)) ([c291326](https://github.com/bucketeer-io/javascript-client-sdk/commit/c291326e79a8bbb47fd32cf82381ef3285cdd9d8))
+
 ## [2.8.0](https://github.com/bucketeer-io/javascript-client-sdk/compare/v2.7.0...v2.8.0) (2026-12-07)
 
 
