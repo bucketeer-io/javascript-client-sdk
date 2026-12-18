@@ -13,7 +13,6 @@ export class TaskScheduler {
   // The stream (StreamingTask) or the poller (EvaluationTask).
   private evaluationTask: ScheduledTask
   private reconnectStreamingTimer: ReturnType<typeof setTimeout> | undefined
-  private stopped = false
 
   constructor(private component: Component) {
     this.evaluationTask = this.component.config().enableStreaming
@@ -27,13 +26,7 @@ export class TaskScheduler {
   start() {
     this.schedulers
       .filter((scheduler) => scheduler !== this.evaluationTask)
-      .forEach((scheduler) => {
-        // App code that runs while a task starts (for example an injected
-        // EventSource) may call destroyBKTClient(). Start no more tasks after
-        // that, or they would keep running with no owner to stop them.
-        if (this.stopped) return
-        scheduler.start()
-      })
+      .forEach((scheduler) => scheduler.start())
   }
 
   // Called once the first fetch has ended, success or failure, so the stream
@@ -47,7 +40,6 @@ export class TaskScheduler {
   }
 
   stop() {
-    this.stopped = true
     this.schedulers.forEach((scheduler) => scheduler.stop())
     clearTimeout(this.reconnectStreamingTimer)
     this.reconnectStreamingTimer = undefined
