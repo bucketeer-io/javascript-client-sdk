@@ -8,10 +8,9 @@ import { BKTException } from './BKTExceptions'
  *   can be up to `pollingInterval` old.
  * - `FAILING`: the SDK cannot get fresh flag values right now. It keeps retrying,
  *   and the app keeps the cached values. `lastError` says why. It is set when
- *   polling has used up its retries, or when initialization fails for a
- *   reason other than the request (for example a custom `storageFactory` that
- *   throws). A stream problem alone never sets `FAILING`: when the stream
- *   stops, polling takes over, and only its results count.
+ *   polling has used up its retries. A stream problem alone never sets
+ *   `FAILING`: when the stream stops, polling takes over, and only its results
+ *   count.
  * - `DESTROYED`: `destroyBKTClient()` was called. Sent once to listeners.
  */
 export type BKTEvaluationSyncState =

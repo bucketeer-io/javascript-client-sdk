@@ -90,38 +90,6 @@ suite('internal/evaluation/EvaluationSyncStatusTracker', () => {
     })
   })
 
-  suite('reportInitError', () => {
-    test('an init error not related to the request sets FAILING with that error and calls the listener once', () => {
-      const listener = vi.fn()
-      tracker.addListener(listener)
-
-      const finishedAt = moveToSeconds(START_SECONDS + 5)
-      tracker.reportInitError(serverError)
-
-      const status = tracker.getStatus()
-      expect(status.state).toBe('FAILING')
-      expect(status.changedAt).toBe(finishedAt)
-      expect(status.lastError).toEqual({
-        cause: serverError,
-        occurredAt: finishedAt,
-      })
-      expect(listener).toHaveBeenCalledTimes(1)
-      expect(listener).toHaveBeenCalledWith(status)
-    })
-
-    test('an init error changes nothing when a success already set SYNCED', () => {
-      tracker.reportSuccess()
-      const before = tracker.getStatus()
-      const listener = vi.fn()
-      tracker.addListener(listener)
-
-      tracker.reportInitError(serverError)
-
-      expect(tracker.getStatus()).toEqual(before)
-      expect(listener).not.toHaveBeenCalled()
-    })
-  })
-
   suite('after init', () => {
     test('SYNCED to FAILING sets the state, changedAt and lastError, and calls the listener', () => {
       makeSynced()
@@ -333,7 +301,6 @@ suite('internal/evaluation/EvaluationSyncStatusTracker', () => {
       tracker.reportSuccess()
       tracker.markStreamWorking()
       tracker.reportStreamingAlive()
-      tracker.reportInitError(serverError)
 
       expect(tracker.getStatus()).toEqual(status)
       expect(listener).toHaveBeenCalledTimes(1)

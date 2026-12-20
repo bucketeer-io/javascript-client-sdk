@@ -16,10 +16,6 @@ import {
   BKTEvaluationSyncStatus,
   BKTEvaluationSyncStatusListener,
 } from './BKTEvaluationSyncStatus'
-import {
-  asIllegalStateException,
-  isBKTException,
-} from './internal/utils/exceptions'
 
 export interface BKTClient {
   booleanVariation: (featureId: string, defaultValue: boolean) => boolean
@@ -515,30 +511,8 @@ export const initializeBKTClientInternal = async (
   // leak an unstoppable stream and timers. Same identity check the catch block
   // above uses.
   if (getInstance() !== client) return
-  // The app still gets the same rejection as before.
   try {
     await client.scheduleAndFetch(timeoutMillis)
-  } catch (err) {
-    // An SDK exception is the failed request (for example the timeout). It is
-    // only the first try, so it is not reported: the state stays INITIALIZING
-    // until a sync succeeds, or the poller reports a failure after its
-    // retries. Any other throw (for example a custom storageFactory that
-    // throws for the event storage) is not related to the request and sets
-    // FAILING at once.
-    // Checking the type is enough to tell them apart: only the first fetch
-    // throws SDK exceptions here. Task startup throws none (a stream open
-    // error is caught in StreamConnection), and app code that runs during
-    // startup (storageFactory, an injected EventSource) cannot create one:
-    // the SDK exception classes are not exported, and isBKTException()
-    // checks with instanceof.
-    if (!isBKTException(err)) {
-      component
-        .evaluationSyncStatusTracker()
-        .reportInitError(
-          asIllegalStateException(err, 'failed when initializing'),
-        )
-    }
-    throw err
   } finally {
     // After the first fetch, on every exit: success, failure, timeout, or a
     // throw while the other tasks start. A destroy (or a destroy + re-init)

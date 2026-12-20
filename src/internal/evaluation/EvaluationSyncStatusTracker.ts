@@ -14,12 +14,6 @@ export interface EvaluationSyncStatusTracker {
   addListener(listener: BKTEvaluationSyncStatusListener): string
   removeListener(id: string): void
   clearListeners(): void
-  // An init error not related to the request (for example a custom
-  // storageFactory that throws). It sets FAILING at once, only while the state
-  // is still INITIALIZING. A failed init request is not reported here: the
-  // state stays INITIALIZING until a sync succeeds, or the poller reports a
-  // failure after its retries.
-  reportInitError(error: BKTException): void
   markDestroyed(): void
 }
 
@@ -29,8 +23,6 @@ export interface EvaluationSyncStatusTracker {
 //   once. A reported failure sets FAILING at once, also before init ends.
 // - Only polling reports failures, after its retries. The stream reports only
 //   successes (see StreamingSyncReporter).
-// - An init error not related to the request sets FAILING at once, through
-//   reportInitError().
 // - Listeners are called on every state change and on every failure that is
 //   not ignored (see reportFailure()).
 // - A change to lastSyncedAt alone calls no listener, or every stream
@@ -80,14 +72,6 @@ export class EvaluationSyncStatusTrackerImpl
 
   clearListeners(): void {
     this.listeners = {}
-  }
-
-  reportInitError(error: BKTException): void {
-    if (this.status.state !== 'INITIALIZING') return
-    this.setState('FAILING')
-    // Set together with the state, so listeners get one call with both.
-    this.setLastError(error, this.clock.currentTimeMillis())
-    this.notifyListeners()
   }
 
   markDestroyed(): void {
