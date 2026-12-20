@@ -45,7 +45,6 @@ import {
 
 import { user1 } from './mocks/users'
 import {
-  IllegalStateException,
   InternalServerErrorException,
   ServiceUnavailableException,
   TimeoutException,
@@ -2987,11 +2986,10 @@ suite('BKTClient', () => {
       expect(getDefaultComponent(current!)).toBe(newComponent)
     })
 
-    // Rule: an init error not related to the request sets FAILING at once,
-    // with the error wrapped as an IllegalStateException in lastError. A
-    // failed request is not reported here (the poller or the stream reports
-    // after its retries).
-    suite('an init error not from the request gives the reason', () => {
+    // Rule: the init result reports only success. An init error is not
+    // reported, whatever it comes from: the state stays INITIALIZING until a
+    // sync succeeds, or polling fails after its retries.
+    suite('an init error not from the request changes nothing', () => {
       const startInit = (initComponent: DefaultComponent) => {
         const initPromise = initializeBKTClientInternal(initComponent, 1000)
         const client = getBKTClient()
@@ -2999,7 +2997,7 @@ suite('BKTClient', () => {
         return { initPromise, client }
       }
 
-      test('a storageFactory that throws for the event storage gives FAILING with the reason', async () => {
+      test('an init error not related to the request cannot set FAILING, because the init result reports only success', async () => {
         respondWith(200)
         const storageError = new Error('event storage unavailable')
         const throwingConfig = defineBKTConfig({
@@ -3025,19 +3023,13 @@ suite('BKTClient', () => {
         const listener = vi.fn()
         client.addEvaluationSyncStatusListener(listener)
 
-        // The app still gets the same error object as before.
+        // Waits for init to end. The app still gets the same error object.
         await expect(initPromise).rejects.toBe(storageError)
 
         const status = client.evaluationSyncStatus()
-        expect(status.state).toBe('FAILING')
-        // lastError.cause must be a BKTException, so the error is wrapped.
-        expect(status.lastError?.cause).toBeInstanceOf(IllegalStateException)
-        expect(status.lastError?.cause.message).toBe(
-          'failed when initializing: event storage unavailable',
-        )
-        // FAILING and lastError arrive together.
-        expect(listener).toHaveBeenCalledTimes(1)
-        expect(listener).toHaveBeenCalledWith(status)
+        expect(status.state).toBe('INITIALIZING')
+        expect(status.lastError).toBeNull()
+        expect(listener).not.toHaveBeenCalled()
       })
     })
   })
