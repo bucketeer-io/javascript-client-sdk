@@ -2955,17 +2955,31 @@ suite('BKTClient', () => {
       },
     )
 
-    test('a cache load failure at init gives DESTROYED, and the listener can start a new client', async () => {
+    test('a storageFactory that throws for the evaluation storage gives DESTROYED, and the listener can start a new client', async () => {
       respondWith(200)
-      vi.spyOn(component.evaluationInteractor(), 'initialize')
-        .mockRejectedValueOnce(new Error('storage corrupted'))
+      const throwingComponent = new DefaultComponent(
+        new TestPlatformModule(),
+        new DataModule(
+          user1,
+          requiredInternalConfig({
+            ...config,
+            storageFactory: <T>(key: string): BKTStorage<T> => {
+              if (key.endsWith('_bkt_evaluations')) {
+                throw new Error('storage corrupted')
+              }
+              return new InMemoryStorage<T>(key)
+            },
+          }),
+        ),
+        new InteractorModule(),
+      )
       const newComponent = new DefaultComponent(
         new TestPlatformModule(),
         new DataModule(user1, requiredInternalConfig(config)),
         new InteractorModule(),
       )
 
-      const initPromise = initializeBKTClientInternal(component, 1000)
+      const initPromise = initializeBKTClientInternal(throwingComponent, 1000)
       const client = getBKTClient()
       assert(client !== null)
       const states: string[] = []
