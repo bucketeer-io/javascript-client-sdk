@@ -138,11 +138,6 @@ export class BKTClientImpl implements BKTClient {
    */
   scheduleAndFetch(timeoutMillis: number): Promise<void> {
     this.scheduleTasks()
-    // App code can run while the tasks start: a custom storageFactory, called
-    // through EventTask.start() when the event storage does not exist yet. It
-    // may have destroyed the client (resetTasks() then set taskScheduler to
-    // null). Skip the first fetch for a destroyed client.
-    if (!this.taskScheduler) return Promise.resolve()
     return this.fetchEvaluations(timeoutMillis)
   }
 
@@ -328,7 +323,8 @@ export class BKTClientImpl implements BKTClient {
 
   /**
    * Sends DESTROYED to the sync status listeners once, then removes them.
-   * Only destroyBKTClient() calls this.
+   * Called by destroyBKTClient(), and by initializeBKTClientInternal() when
+   * initializeCache() fails.
    */
   markSyncStatusDestroyed() {
     this.component.evaluationSyncStatusTracker().markDestroyed()

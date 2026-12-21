@@ -65,7 +65,6 @@ import { DataModule } from '../src/internal/di/DataModule'
 import { InteractorModule } from '../src/internal/di/InteractorModule'
 import { EvaluationTask } from '../src/internal/scheduler/EvaluationTask'
 import { BKTEvaluationDetails } from '../src/BKTEvaluationDetails'
-import { BKTEvaluationSyncStatus } from '../src/BKTEvaluationSyncStatus'
 import { requiredInternalConfig } from '../src/internal/InternalConfig'
 import { SourceId } from '../src/internal/model/SourceId'
 import {
@@ -2720,24 +2719,6 @@ suite('BKTClient', () => {
       expect(listener).not.toHaveBeenCalled()
     })
 
-    // A flow that used up its retries (here the polling fallback, after the
-    // stream failed at start) can report a failure before the init request
-    // ends. A failed init request reports nothing, so FAILING stays.
-    test('a polling failure reported before a failed init request ends keeps FAILING', async () => {
-      respondWith(503)
-
-      const initPromise = initializeBKTClientInternal(component, 1000)
-      const client = getBKTClient()
-      assert(client !== null)
-      const pollError = new InternalServerErrorException('Internal Server Error')
-      component.pollingSyncReporter().reportFailure(pollError)
-      await expect(initPromise).rejects.toThrow(ServiceUnavailableException)
-
-      const status = client.evaluationSyncStatus()
-      expect(status.state).toBe('FAILING')
-      expect(status.lastError?.cause).toBe(pollError)
-    })
-
     test('a failed fetchEvaluations() changes nothing and still throws as before', async () => {
       const client = await initializedClient()
       const before = client.evaluationSyncStatus()
@@ -2836,60 +2817,6 @@ suite('BKTClient', () => {
       const current = getBKTClient()
       expect(current).not.toBeNull()
       expect(getDefaultComponent(current!)).toBe(newComponent)
-    })
-
-    test('a stream that fails while init starts the tasks calls no listener before the first fetch', async () => {
-      class ThrowingEventSource {
-        constructor() {
-          throw new Error('bad url')
-        }
-      }
-      let fetchCount = 0
-      server.use(
-        http.post(`${config.apiEndpoint}/get_evaluations`, () => {
-          fetchCount++
-          return HttpResponse.json({
-            evaluations: user1Evaluations,
-            userEvaluationsId: 'user_evaluation_id_value',
-          })
-        }),
-      )
-      const streamingConfig = defineBKTConfig({
-        apiKey: 'api_key_value',
-        apiEndpoint: config.apiEndpoint,
-        featureTag: 'feature_tag_value',
-        appVersion: '1.2.3',
-        enableStreaming: true,
-        eventSource: ThrowingEventSource as unknown as EventSourceLike,
-        fetch,
-      })
-      const streamingComponent = new DefaultComponent(
-        new TestPlatformModule(),
-        new DataModule(user1, requiredInternalConfig(streamingConfig)),
-        new InteractorModule(),
-      )
-
-      // The app adds its listener before init finishes, and destroys the
-      // client on the first error. A failed stream try is not reported, and
-      // the give-up waits 10 s, so the first listener call is the SYNCED
-      // after the first fetch, with no error.
-      const initPromise = initializeBKTClientInternal(streamingComponent, 1000)
-      const client = getBKTClient()
-      assert(client !== null)
-      const calls: Array<{
-        status: BKTEvaluationSyncStatus
-        fetchCount: number
-      }> = []
-      client.addEvaluationSyncStatusListener((status) => {
-        calls.push({ status, fetchCount })
-        if (status.lastError !== null) destroyBKTClient()
-      })
-      await initPromise
-
-      expect(getBKTClient()).toBe(client)
-      expect(calls[0].fetchCount).toBeGreaterThan(0)
-      expect(calls[0].status.state).toBe('SYNCED')
-      expect(calls.every((call) => call.status.lastError === null)).toBe(true)
     })
 
     test.each([

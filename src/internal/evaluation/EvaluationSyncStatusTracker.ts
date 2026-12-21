@@ -20,7 +20,7 @@ export interface EvaluationSyncStatusTracker {
 // Holds the one sync status of the client and calls its listeners.
 //
 // - INITIALIZING lasts until the first sync result. A success sets SYNCED at
-//   once. A reported failure sets FAILING at once, also before init ends.
+//   once. A reported failure sets FAILING at once.
 // - Only polling reports failures, after its retries. The stream reports only
 //   successes (see StreamingSyncReporter).
 // - Listeners are called on every state change and on every failure that is
