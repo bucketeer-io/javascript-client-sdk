@@ -1011,7 +1011,7 @@ suite('internal/evaluation/EvaluationInteractor', () => {
       await interactor.initialize()
     })
 
-    test('a successful fetch() does not change the sync status', async () => {
+    test('interactor.fetch() cannot change the sync status, because only its callers report the result', async () => {
       server.use(
         http.post(`${config.apiEndpoint}/get_evaluations`, () =>
           HttpResponse.json({
@@ -1029,7 +1029,7 @@ suite('internal/evaluation/EvaluationInteractor', () => {
       )
     })
 
-    test('applyEvaluationsResponse() does not change the sync status', async () => {
+    test('interactor.applyEvaluationsResponse() cannot change the sync status, because only its callers report the result', async () => {
       await interactor.applyEvaluationsResponse({
         evaluations: user1Evaluations,
         userEvaluationsId: 'user_evaluation_id_value',
