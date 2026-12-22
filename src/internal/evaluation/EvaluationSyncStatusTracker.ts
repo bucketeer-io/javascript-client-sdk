@@ -97,8 +97,8 @@ export class EvaluationSyncStatusTrackerImpl
   reportFailure(error: BKTException): void {
     if (this.isDestroyed()) return
     // While the stream works, it keeps the flag values current, so a polling
-    // failure says nothing about them. This happens when a fallback poll
-    // fails after the stream came back.
+    // failure says nothing about them. Safety only: a put stops the fallback
+    // poller before the stream is marked as working, so none is expected here.
     if (this.streamWorking) return
     this.applyFailure(error, this.clock.currentTimeMillis())
   }

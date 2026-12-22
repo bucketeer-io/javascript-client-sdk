@@ -297,6 +297,7 @@ suite('internal/evaluation/EvaluationSyncStatusTracker', () => {
       expect(listener).toHaveBeenCalledWith(status)
 
       moveToSeconds(START_SECONDS + 20)
+      tracker.markDestroyed()
       tracker.reportFailure(serverError)
       tracker.reportSuccess()
       tracker.markStreamWorking()
