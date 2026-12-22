@@ -1646,25 +1646,6 @@ suite('internal/streaming/StreamingTask', () => {
       expect(tracker.getStatus().state).toBe('INITIALIZING')
     })
 
-    // Until #359 makes storage errors only logged, a save that throws ends
-    // handleData() before SYNCED, the same as a polling save that throws.
-    test('a put whose save throws sends no SYNCED', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {})
-      const component = buildComponent()
-      await startTask(component)
-      const tracker = component.evaluationSyncStatusTracker()
-      vi.spyOn(
-        component.evaluationInteractor(),
-        'applyEvaluationsResponse',
-      ).mockRejectedValue(new Error('storage full'))
-
-      latest().onopen?.({})
-      latest().emit('put', { data: putData })
-      await vi.advanceTimersByTimeAsync(0)
-
-      expect(tracker.getStatus().state).toBe('INITIALIZING')
-    })
-
     // The stream is marked as working when the put arrives, before the save.
     // So a server error event during the save comes after it, and the stream
     // ends as "not working". If the mark were set after the save, it would

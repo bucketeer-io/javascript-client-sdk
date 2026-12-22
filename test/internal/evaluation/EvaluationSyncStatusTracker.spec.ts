@@ -48,7 +48,7 @@ suite('internal/evaluation/EvaluationSyncStatusTracker', () => {
     tracker.reportFailure(serverError)
   }
 
-  suite('during init', () => {
+  suite('while INITIALIZING', () => {
     test('starts as INITIALIZING with no sync time and no error', () => {
       expect(tracker.getStatus()).toEqual({
         state: 'INITIALIZING',
@@ -58,9 +58,9 @@ suite('internal/evaluation/EvaluationSyncStatusTracker', () => {
       })
     })
 
-    // A flow reports a failure only after its retries, so a failure during
-    // init is a real result: FAILING at once, like after init.
-    test('a reported failure during init sets FAILING at once', () => {
+    // A flow reports a failure only after its retries, so a failure while
+    // INITIALIZING is a real result: FAILING at once.
+    test('a reported failure while INITIALIZING sets FAILING at once', () => {
       const listener = vi.fn()
       tracker.addListener(listener)
 
@@ -297,6 +297,7 @@ suite('internal/evaluation/EvaluationSyncStatusTracker', () => {
       expect(listener).toHaveBeenCalledWith(status)
 
       moveToSeconds(START_SECONDS + 20)
+      tracker.markDestroyed()
       tracker.reportFailure(serverError)
       tracker.reportSuccess()
       tracker.markStreamWorking()

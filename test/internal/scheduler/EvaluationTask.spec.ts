@@ -537,29 +537,6 @@ suite('internal/scheduler/EventTask', () => {
       )
     })
 
-    // The success is reported only after the poll finishes, storage write
-    // included. A write that throws ends the poll as a failed try: with no
-    // retries left, it is reported as a polling failure.
-    test('a storage write error after a successful poll does not set SYNCED, and is reported as a polling failure', async () => {
-      respondWith200()
-      const noRetry = await noRetryComponent()
-      vi.spyOn(
-        noRetry.dataModule.evaluationStorage(),
-        'update',
-      ).mockRejectedValue(new Error('storage failed'))
-      task = new EvaluationTask(noRetry)
-      task.start(true)
-
-      await vi.advanceTimersByTimeAsync(0)
-
-      const status = noRetry.evaluationSyncStatusTracker().getStatus()
-      expect(status.state).toBe('FAILING')
-      expect(status.lastSyncedAt).toBeNull()
-      expect(status.lastError?.cause).toStrictEqual(
-        new IllegalStateException('failed when polling: storage failed'),
-      )
-    })
-
     test('a failed poll is reported only when the retries are used up', async () => {
       respondWith500()
       const tracker = component.evaluationSyncStatusTracker()

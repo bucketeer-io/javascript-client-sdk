@@ -11,7 +11,9 @@ import { BKTException } from './BKTExceptions'
  *   polling has used up its retries. A stream problem alone never sets
  *   `FAILING`: when the stream stops, polling takes over, and only its results
  *   count.
- * - `DESTROYED`: `destroyBKTClient()` was called. Sent once to listeners.
+ * - `DESTROYED`: `destroyBKTClient()` was called, or the client was removed
+ *   because its evaluation cache could not be loaded at init. Sent once to
+ *   listeners.
  */
 export type BKTEvaluationSyncState =
   | 'INITIALIZING'
