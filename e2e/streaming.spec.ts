@@ -3,7 +3,7 @@ import { destroyBKTClient, getBKTClient, initializeBKTClient } from './module'
 import { BKTConfig, defineBKTConfig } from '../src/BKTConfig'
 import { BKTUser, defineBKTUser } from '../src/BKTUser'
 import { FEATURE_ID_STRING, USER_ID } from './constants'
-import { TimeoutException } from '../src/BKTExceptions'
+import { ForbiddenException, TimeoutException } from '../src/BKTExceptions'
 import { fetchLike } from './environment'
 import { recordingFetch, waitForStreamOpen } from './recordingFetch'
 
@@ -93,6 +93,12 @@ suite('e2e/streaming', () => {
       // The aborted init fetch is the only /get_evaluations call. A second one
       // would mean the polling fallback filled the cache instead of the stream.
       expect(recorder.countOf('/get_evaluations')).toBe(1)
+
+      // The stream put sets SYNCED. The failed init fetch is not reported, so
+      // there is no lastError.
+      const status = client.evaluationSyncStatus()
+      expect(status.state).toBe('SYNCED')
+      expect(status.lastError).toBeNull()
     },
     30_000,
   )
@@ -139,6 +145,55 @@ suite('e2e/streaming', () => {
       // mean updateUserAttributes() re-evaluated over a REST re-fetch instead
       // of the SSE reconnect this test is meant to exercise.
       expect(recorder.countOf('/get_evaluations')).toBe(1)
+    },
+    30_000,
+  )
+
+  test(
+    'a wrong API key gives FAILING with the polling ForbiddenException',
+    async () => {
+      const wrongKeyConfig = defineBKTConfig({
+        apiEndpoint: import.meta.env.VITE_BKT_API_ENDPOINT,
+        apiKey: 'wrong-api-key',
+        featureTag: 'javascript',
+        appVersion: '1.2.3',
+        fetch: recorder.fetch,
+        enableStreaming: true,
+        // The shortest allowed interval. Polling uses no retries with it, so
+        // the first failed fallback poll sets FAILING. With the default
+        // interval, FAILING comes only after 5 retries, 1 minute apart.
+        pollingInterval: 60_000,
+        storageKeyPrefix: 'streaming-wrong-key',
+      })
+
+      // The backend answers a wrong key with 403 on get_evaluations and 401 on
+      // the stream. What happens, in this order:
+      // - The init fetch gets 403, so init rejects. This is not reported to the
+      //   sync status.
+      // - The stream starts after the init fetch and gets 401, which stops it
+      //   for good. This is not reported either.
+      // - The polling fallback starts, polls at once and gets 403. This sets
+      //   FAILING.
+      await expect(
+        initializeBKTClient(wrongKeyConfig, user),
+      ).rejects.toThrowError(ForbiddenException)
+
+      const client = getBKTClient()
+      assert(client != null)
+
+      await vi.waitFor(
+        () => {
+          expect(client.evaluationSyncStatus().state).toBe('FAILING')
+        },
+        { timeout: 20_000, interval: 200 },
+      )
+
+      // The init fetch and the fallback poll. The next poll is 60 s later.
+      expect(recorder.countOf('/get_evaluations')).toBe(2)
+      expect(recorder.responseFor('/stream_evaluations')?.status).toBe(401)
+      const status = client.evaluationSyncStatus()
+      expect(status.lastSyncedAt).toBeNull()
+      expect(status.lastError?.cause).toBeInstanceOf(ForbiddenException)
     },
     30_000,
   )
