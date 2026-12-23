@@ -259,7 +259,7 @@ suite('e2e/BKTClientTest', () => {
       user = defineBKTUser({ id: USER_ID })
 
       // The client exists as soon as initializeBKTClient() starts, so the app
-      // can add its listener before awaiting and hear how init ended.
+      // can add its listener before awaiting and hear when init succeeds.
       const initPromise = initializeBKTClient(config, user)
       const client = getBKTClient()
       assert(client != null)
