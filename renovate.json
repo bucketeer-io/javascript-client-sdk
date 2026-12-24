@@ -103,7 +103,7 @@
       "automerge": true
     },
     {
-      "description": "Build dependencies - group minor updates (requires review)",
+      "description": "Build dependencies - group minor updates (auto-mergeable)",
       "groupName": "build-minor",
       "groupSlug": "build-minor",
       "commitMessageTopic": "build-minor group",
