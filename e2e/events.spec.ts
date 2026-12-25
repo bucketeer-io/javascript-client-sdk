@@ -192,7 +192,10 @@ suite('e2e/events', () => {
 
       config = defineBKTConfig({
         apiEndpoint: import.meta.env.VITE_BKT_API_ENDPOINT,
-        apiKey: 'some-random-string',
+        // Keep the start of the real key, so that the request reaches the backend.
+        // A key with an unknown start can be rejected before that, by a response
+        // without CORS headers, which browsers report as a network error.
+        apiKey: import.meta.env.VITE_BKT_API_KEY.slice(0, 12) + '0'.repeat(52),
         featureTag: 'javascript',
         appVersion: '1.2.3',
         fetch: fetchLike,
