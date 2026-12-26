@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Dry run (do not actually publish)"
+        description: "Dry run (do not actually publish). Untick to publish"
         required: false
-        default: false
+        default: true
         type: boolean
   push:
     tags:
@@ -19,6 +19,8 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # Only main and v* tags can use it. npm can be set to accept only this environment.
+    environment: production
 
     steps:
       - name: Checkout
