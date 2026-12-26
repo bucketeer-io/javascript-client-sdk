@@ -62,6 +62,10 @@ jobs:
     # Only dispatch on real tag pushes (not dry-run workflow_dispatch).
     if: ${{ !inputs.dry_run && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
+    # The release bot key is only readable from main and v* tags.
+    environment:
+      name: release-bot
+      deployment: false
     strategy:
       fail-fast: false
       matrix:
