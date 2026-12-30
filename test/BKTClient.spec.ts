@@ -23,7 +23,11 @@ import {
   stringToObjectConverter,
 } from '../src/BKTClient'
 import { BKTValue } from '../src/BKTValue'
-import { BKTStorage, createBKTStorage } from '../src/BKTStorage'
+import {
+  BKTStorage,
+  createBKTStorage,
+  InMemoryStorage,
+} from '../src/BKTStorage'
 import { BKTConfig, defineBKTConfig } from '../src/BKTConfig'
 import { GetEvaluationsRequest } from '../src/internal/model/request/GetEvaluationsRequest'
 import { GetEvaluationsResponse } from '../src/internal/model/response/GetEvaluationsResponse'
@@ -42,6 +46,7 @@ import {
 import { user1 } from './mocks/users'
 import {
   InternalServerErrorException,
+  ServiceUnavailableException,
   TimeoutException,
 } from '../src/BKTExceptions'
 import { Evaluation } from '../src/internal/model/Evaluation'
@@ -261,6 +266,7 @@ suite('BKTClient', () => {
 
       expect(client.taskScheduler).toBeNull()
       expect(fetchSpy).not.toHaveBeenCalled()
+      expect(client.evaluationSyncStatus().state).toBe('DESTROYED')
     })
 
     test('evaluationInteractor().initialize() rejecting clears the singleton so a retry actually re-initializes (regression: silent no-op on retry)', async () => {
@@ -303,6 +309,8 @@ suite('BKTClient', () => {
         firstInitPromise,
       )
       const firstInitCall = initializeBKTClientInternal(component, 1000)
+      const firstClient = getBKTClient()
+      assert(firstClient !== null)
 
       // Orphan the first attempt, then start a second one on a fresh component.
       destroyBKTClient()
@@ -333,6 +341,8 @@ suite('BKTClient', () => {
       await expect(firstInitCall).rejects.toThrow('stale storage error')
 
       expect(getBKTClient()).toBe(secondClient)
+      expect(firstClient.evaluationSyncStatus().state).toBe('DESTROYED')
+      expect(secondClient!.evaluationSyncStatus().state).toBe('SYNCED')
     })
 
     suite('evaluation storage errors keep the client working', () => {
@@ -2655,6 +2665,314 @@ suite('BKTClient', () => {
         expect(FakeEventSource.instances).toHaveLength(1)
       },
     )
+  })
+
+  suite('evaluationSyncStatus', () => {
+    const respondWith = (status: number) => {
+      server.use(
+        http.post(`${config.apiEndpoint}/get_evaluations`, () =>
+          status === 200
+            ? HttpResponse.json({
+                evaluations: user1Evaluations,
+                userEvaluationsId: 'user_evaluation_id_value',
+              })
+            : HttpResponse.json(
+                { error: { code: status, message: 'request failed' } },
+                { status },
+              ),
+        ),
+      )
+    }
+
+    const initializedClient = async () => {
+      respondWith(200)
+      await initializeBKTClientInternal(component, 1000)
+      const client = getBKTClient()
+      assert(client !== null)
+      return client
+    }
+
+    test('a successful init gives SYNCED', async () => {
+      const client = await initializedClient()
+
+      const status = client.evaluationSyncStatus()
+      expect(status.state).toBe('SYNCED')
+      expect(status.lastSyncedAt).not.toBeNull()
+      expect(status.lastError).toBeNull()
+    })
+
+    // Only the first try failed: the poller reports after its retries.
+    test('a 503 at init still rejects as before, keeps INITIALIZING and calls no listener', async () => {
+      respondWith(503)
+
+      const initPromise = initializeBKTClientInternal(component, 1000)
+      const client = getBKTClient()
+      assert(client !== null)
+      const listener = vi.fn()
+      client.addEvaluationSyncStatusListener(listener)
+      await expect(initPromise).rejects.toThrow(ServiceUnavailableException)
+
+      const status = client.evaluationSyncStatus()
+      expect(status.state).toBe('INITIALIZING')
+      expect(status.lastSyncedAt).toBeNull()
+      expect(status.lastError).toBeNull()
+      expect(listener).not.toHaveBeenCalled()
+    })
+
+    test('a failed fetchEvaluations() changes nothing and still throws as before', async () => {
+      const client = await initializedClient()
+      const before = client.evaluationSyncStatus()
+      const listener = vi.fn()
+      client.addEvaluationSyncStatusListener(listener)
+
+      respondWith(500)
+      await expect(client.fetchEvaluations()).rejects.toThrow(
+        InternalServerErrorException,
+      )
+
+      expect(client.evaluationSyncStatus()).toEqual(before)
+      expect(listener).not.toHaveBeenCalled()
+    })
+
+    test('a successful fetchEvaluations() after a 503 at init sets SYNCED with one listener call', async () => {
+      respondWith(503)
+      await expect(
+        initializeBKTClientInternal(component, 1000),
+      ).rejects.toThrow(ServiceUnavailableException)
+      const client = getBKTClient()
+      assert(client !== null)
+      const listener = vi.fn()
+      client.addEvaluationSyncStatusListener(listener)
+
+      respondWith(200)
+      await client.fetchEvaluations()
+
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(client.evaluationSyncStatus().state).toBe('SYNCED')
+    })
+
+    test('a removed listener is not called, and clear removes the others', async () => {
+      const client = await initializedClient()
+      const removed = vi.fn()
+      const cleared = vi.fn()
+      const id = client.addEvaluationSyncStatusListener(removed)
+      client.addEvaluationSyncStatusListener(cleared)
+
+      client.removeEvaluationSyncStatusListener(id)
+      client.clearEvaluationSyncStatusListeners()
+      destroyBKTClient()
+
+      expect(removed).not.toHaveBeenCalled()
+      expect(cleared).not.toHaveBeenCalled()
+    })
+
+    test('destroyBKTClient() gives the listener DESTROYED once, and a fetch that ends later calls no listener', async () => {
+      const client = await initializedClient()
+      const listener = vi.fn()
+      client.addEvaluationSyncStatusListener(listener)
+
+      let releaseResponse: () => void
+      const responseReleased = new Promise<void>((resolve) => {
+        releaseResponse = resolve
+      })
+      server.use(
+        http.post(`${config.apiEndpoint}/get_evaluations`, async () => {
+          await responseReleased
+          return HttpResponse.json({
+            evaluations: user1Evaluations,
+            userEvaluationsId: 'user_evaluation_id_value_2',
+          })
+        }),
+      )
+      const fetchResult = client.fetchEvaluations()
+
+      destroyBKTClient()
+
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(listener.mock.calls[0][0].state).toBe('DESTROYED')
+
+      releaseResponse!()
+      await fetchResult
+
+      expect(listener).toHaveBeenCalledTimes(1)
+    })
+
+    test('a DESTROYED listener can start a new client', async () => {
+      const client = await initializedClient()
+      const newComponent = new DefaultComponent(
+        new TestPlatformModule(),
+        new DataModule(user1, requiredInternalConfig(config)),
+        new InteractorModule(),
+      )
+      let newInit: Promise<void> | undefined
+      client.addEvaluationSyncStatusListener((status) => {
+        if (status.state === 'DESTROYED') {
+          newInit = initializeBKTClientInternal(newComponent, 1000)
+        }
+      })
+
+      destroyBKTClient()
+      await newInit
+
+      const current = getBKTClient()
+      expect(current).not.toBeNull()
+      expect(getDefaultComponent(current!)).toBe(newComponent)
+    })
+
+    test.each([
+      { responseStatus: 200, initEnds: 'resolves' },
+      { responseStatus: 500, initEnds: 'rejects' },
+    ])(
+      'destroy while the first init fetch waits for a $responseStatus response gives DESTROYED once, and init $initEnds',
+      async ({ responseStatus }) => {
+        let requestReceived: () => void
+        const requestStarted = new Promise<void>((resolve) => {
+          requestReceived = resolve
+        })
+        let releaseResponse: () => void
+        const responseReleased = new Promise<void>((resolve) => {
+          releaseResponse = resolve
+        })
+        server.use(
+          http.post(`${config.apiEndpoint}/get_evaluations`, async () => {
+            requestReceived()
+            await responseReleased
+            return responseStatus === 200
+              ? HttpResponse.json({
+                  evaluations: user1Evaluations,
+                  userEvaluationsId: 'user_evaluation_id_value',
+                })
+              : HttpResponse.json(
+                  { error: { code: 500, message: 'request failed' } },
+                  { status: 500 },
+                )
+          }),
+        )
+
+        const initPromise = initializeBKTClientInternal(component, 1000)
+        const client = getBKTClient()
+        assert(client !== null)
+        const states: string[] = []
+        client.addEvaluationSyncStatusListener((status) =>
+          states.push(status.state),
+        )
+
+        // Destroy only after the request reached the server, so init is past
+        // the cache load and waits for the first fetch.
+        await requestStarted
+        destroyBKTClient()
+        expect(states).toEqual(['DESTROYED'])
+
+        releaseResponse!()
+        // Init settles last, so the checks below see every listener call that
+        // init can make.
+        if (responseStatus === 200) {
+          await initPromise
+        } else {
+          await expect(initPromise).rejects.toThrow(
+            InternalServerErrorException,
+          )
+        }
+
+        expect(states).toEqual(['DESTROYED'])
+        const status = client.evaluationSyncStatus()
+        expect(status.state).toBe('DESTROYED')
+        expect(status.lastSyncedAt).toBeNull()
+        expect(status.lastError).toBeNull()
+      },
+    )
+
+    test('a storageFactory that throws for the evaluation storage gives DESTROYED, and the listener can start a new client', async () => {
+      respondWith(200)
+      const throwingComponent = new DefaultComponent(
+        new TestPlatformModule(),
+        new DataModule(
+          user1,
+          requiredInternalConfig({
+            ...config,
+            storageFactory: <T>(key: string): BKTStorage<T> => {
+              if (key.endsWith('_bkt_evaluations')) {
+                throw new Error('storage corrupted')
+              }
+              return new InMemoryStorage<T>(key)
+            },
+          }),
+        ),
+        new InteractorModule(),
+      )
+      const newComponent = new DefaultComponent(
+        new TestPlatformModule(),
+        new DataModule(user1, requiredInternalConfig(config)),
+        new InteractorModule(),
+      )
+
+      const initPromise = initializeBKTClientInternal(throwingComponent, 1000)
+      const client = getBKTClient()
+      assert(client !== null)
+      const states: string[] = []
+      let newInit: Promise<void> | undefined
+      client.addEvaluationSyncStatusListener((status) => {
+        states.push(status.state)
+        if (status.state === 'DESTROYED') {
+          newInit = initializeBKTClientInternal(newComponent, 1000)
+        }
+      })
+
+      await expect(initPromise).rejects.toThrow('storage corrupted')
+      await newInit
+
+      expect(states).toEqual(['DESTROYED'])
+      const current = getBKTClient()
+      expect(current).not.toBeNull()
+      expect(getDefaultComponent(current!)).toBe(newComponent)
+    })
+
+    // Rule: the init result reports only success. An init error is not
+    // reported, whatever it comes from: the state stays INITIALIZING until a
+    // sync succeeds, or polling fails after its retries.
+    suite('an init error not from the request changes nothing', () => {
+      const startInit = (initComponent: DefaultComponent) => {
+        const initPromise = initializeBKTClientInternal(initComponent, 1000)
+        const client = getBKTClient()
+        assert(client !== null)
+        return { initPromise, client }
+      }
+
+      test('an init error not related to the request cannot set FAILING, because the init result reports only success', async () => {
+        respondWith(200)
+        const storageError = new Error('event storage unavailable')
+        const throwingConfig = defineBKTConfig({
+          apiKey: 'api_key_value',
+          apiEndpoint: config.apiEndpoint,
+          featureTag: 'feature_tag_value',
+          appVersion: '1.2.3',
+          fetch,
+          storageFactory: <T>(key: string): BKTStorage<T> => {
+            if (key.endsWith('_bkt_events')) {
+              throw storageError
+            }
+            return new InMemoryStorage<T>(key)
+          },
+        })
+        const throwingComponent = new DefaultComponent(
+          new TestPlatformModule(),
+          new DataModule(user1, requiredInternalConfig(throwingConfig)),
+          new InteractorModule(),
+        )
+
+        const { initPromise, client } = startInit(throwingComponent)
+        const listener = vi.fn()
+        client.addEvaluationSyncStatusListener(listener)
+
+        // Waits for init to end. The app still gets the same error object.
+        await expect(initPromise).rejects.toBe(storageError)
+
+        const status = client.evaluationSyncStatus()
+        expect(status.state).toBe('INITIALIZING')
+        expect(status.lastError).toBeNull()
+        expect(listener).not.toHaveBeenCalled()
+      })
+    })
   })
 })
 

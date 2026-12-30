@@ -49,6 +49,12 @@ export {
   UnknownException,
 } from './BKTExceptions'
 export type {
+  BKTEvaluationSyncError,
+  BKTEvaluationSyncState,
+  BKTEvaluationSyncStatus,
+  BKTEvaluationSyncStatusListener,
+} from './BKTEvaluationSyncStatus'
+export type {
   EventSourceLike,
   EventSourceLikeInit,
   EventSourceInstance,
